@@ -79,11 +79,27 @@ def _ensure_discord_runtime_attrs() -> None:
     class _TextChannel:
         pass
 
+    class _Role:
+        pass
+
+    class _PermissionOverwrite:
+        def __init__(self, **kwargs: bool | None) -> None:
+            self.view_channel: bool | None = kwargs.get("view_channel")
+            self.send_messages: bool | None = kwargs.get("send_messages")
+            self.send_messages_in_threads: bool | None = kwargs.get("send_messages_in_threads")
+            self.create_public_threads: bool | None = kwargs.get("create_public_threads")
+            self.create_private_threads: bool | None = kwargs.get("create_private_threads")
+
+        def is_empty(self) -> bool:
+            return all(v is None for v in self.__dict__.values())
+
     discord.Embed = _Embed  # type: ignore[attr-defined]
     discord.HTTPException = _HTTPException  # type: ignore[attr-defined]
     discord.Forbidden = _Forbidden  # type: ignore[attr-defined]
     discord.Member = _Member  # type: ignore[attr-defined]
     discord.TextChannel = _TextChannel  # type: ignore[attr-defined]
+    discord.Role = _Role  # type: ignore[attr-defined]
+    discord.PermissionOverwrite = _PermissionOverwrite  # type: ignore[attr-defined]
 
 
 _ensure_discord_runtime_attrs()
@@ -340,6 +356,271 @@ class TestMultiTargetCommands(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(embed.title, "membros banidos")
         self.assertIn("banidos (1)", embed.description)
         self.assertIn("não aplicado (1)", embed.description)
+
+
+class _FakeRole(discord.Role):  # type: ignore[misc]
+    def __init__(self, role_id: int, name: str, *, default: bool = False) -> None:
+        self._id = role_id
+        self._name = name
+        self._default = default
+
+    @property
+    def id(self) -> int:
+        return self._id
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def is_default(self) -> bool:
+        return self._default
+
+    def __hash__(self) -> int:
+        return hash(("role", self._id))
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _FakeRole) and self._id == other._id
+
+
+class _FakeLockChannel(discord.TextChannel):  # type: ignore[misc]
+    def __init__(
+        self,
+        channel_id: int,
+        overwrites: dict[object, discord.PermissionOverwrite],
+        *,
+        fail_on_target_id: int | None = None,
+    ) -> None:
+        self._id = channel_id
+        self._overwrites: dict[object, discord.PermissionOverwrite] = dict(overwrites)
+        self._fail_on_target_id = fail_on_target_id
+        self.send = AsyncMock()
+
+    @property
+    def id(self) -> int:
+        return self._id
+
+    @property
+    def mention(self) -> str:
+        return f"<#{self._id}>"
+
+    @property
+    def overwrites(self) -> dict[object, discord.PermissionOverwrite]:
+        return dict(self._overwrites)
+
+    def overwrites_for(self, obj: object) -> discord.PermissionOverwrite:
+        existing = self._overwrites.get(obj)
+        if existing is None:
+            return discord.PermissionOverwrite()
+        return discord.PermissionOverwrite(
+            view_channel=existing.view_channel,
+            send_messages=existing.send_messages,
+            send_messages_in_threads=existing.send_messages_in_threads,
+            create_public_threads=existing.create_public_threads,
+            create_private_threads=existing.create_private_threads,
+        )
+
+    async def set_permissions(
+        self,
+        target: object,
+        *,
+        overwrite: discord.PermissionOverwrite | None = None,
+        reason: str | None = None,
+    ) -> None:
+        target_id = getattr(target, "id", None)
+        if self._fail_on_target_id is not None and target_id == self._fail_on_target_id:
+            raise discord.Forbidden.__new__(discord.Forbidden)
+        if overwrite is None:
+            self._overwrites.pop(target, None)
+        else:
+            self._overwrites[target] = overwrite
+
+
+class TestLockUnlockCommands(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.everyone = _FakeRole(1, "@everyone", default=True)
+        self.trombadinha = _FakeRole(20, "Trombadinhas")
+        self.valentao = _FakeRole(21, "Valentões")
+        self.staff_role = _FakeRole(30, "Staff")
+        self.roles_by_id = {
+            self.everyone.id: self.everyone,
+            self.trombadinha.id: self.trombadinha,
+            self.valentao.id: self.valentao,
+            self.staff_role.id: self.staff_role,
+        }
+
+        self.bot_member = _make_member(999, name="KiraBot", top_role=80, bot=True, admin=True)
+        self.mod = _make_member(10, name="Mod", top_role=60, admin=True)
+        self.members_by_id = {self.bot_member.id: self.bot_member, self.mod.id: self.mod}
+
+        self.guild = SimpleNamespace(
+            id=1,
+            name="TestGuild",
+            owner_id=100,
+            me=self.bot_member,
+            default_role=self.everyone,
+            get_role=lambda rid: self.roles_by_id.get(rid),
+            get_member=lambda mid: self.members_by_id.get(mid),
+            get_channel=lambda _cid: None,
+        )
+
+        self.locks: dict[int, dict[str, object]] = {}
+
+        async def _get_lock(channel_id: int) -> dict[str, object] | None:
+            return self.locks.get(channel_id)
+
+        async def _save_lock(
+            channel_id: int,
+            guild_id: int,
+            locked_by: int,
+            reason: str,
+            overwrites: list[dict[str, object]],
+        ) -> None:
+            self.locks[channel_id] = {
+                "channel_id": channel_id,
+                "guild_id": guild_id,
+                "locked_by": locked_by,
+                "reason": reason,
+                "overwrites": overwrites,
+            }
+
+        async def _delete_lock(channel_id: int) -> bool:
+            return self.locks.pop(channel_id, None) is not None
+
+        self.db = SimpleNamespace(
+            get_staff_roles=AsyncMock(return_value=[self.staff_role.id]),
+            get_guild_config=AsyncMock(return_value={"canal_logs": None}),
+            get_channel_lock=AsyncMock(side_effect=_get_lock),
+            save_channel_lock=AsyncMock(side_effect=_save_lock),
+            delete_channel_lock=AsyncMock(side_effect=_delete_lock),
+        )
+        self.cog = Moderation(bot=SimpleNamespace(db=self.db))  # type: ignore[arg-type]
+
+    async def test_lock_and_unlock_with_everyone_already_denied_and_trombadinha_allowed(
+        self,
+    ) -> None:
+        channel = _FakeLockChannel(
+            500,
+            {
+                self.everyone: discord.PermissionOverwrite(
+                    view_channel=False, send_messages=False
+                ),
+                self.trombadinha: discord.PermissionOverwrite(
+                    view_channel=True, send_messages=True
+                ),
+                self.valentao: discord.PermissionOverwrite(view_channel=True),
+            },
+        )
+        interaction = _make_interaction(self.guild, self.mod)
+        interaction.channel = channel
+
+        await _invoke_app_command(self.cog, self.cog.lock, interaction, motivo="manutenção")
+
+        # Everyone & Trombadinhas denied on all 4 locked perms, view_channel preserved
+        ev_ow = channel.overwrites_for(self.everyone)
+        self.assertFalse(ev_ow.view_channel)
+        self.assertFalse(ev_ow.send_messages)
+        self.assertFalse(ev_ow.send_messages_in_threads)
+        self.assertFalse(ev_ow.create_public_threads)
+        self.assertFalse(ev_ow.create_private_threads)
+
+        tr_ow = channel.overwrites_for(self.trombadinha)
+        self.assertTrue(tr_ow.view_channel)
+        self.assertFalse(tr_ow.send_messages)
+        self.assertFalse(tr_ow.send_messages_in_threads)
+        self.assertFalse(tr_ow.create_public_threads)
+        self.assertFalse(tr_ow.create_private_threads)
+
+        # Valentões had no allowed send perms, so it stayed untouched
+        val_ow = channel.overwrites_for(self.valentao)
+        self.assertTrue(val_ow.view_channel)
+        self.assertIsNone(val_ow.send_messages)
+
+        # Staff role allowed on all 4 locked perms without touching view_channel
+        st_ow = channel.overwrites_for(self.staff_role)
+        self.assertIsNone(st_ow.view_channel)
+        self.assertTrue(st_ow.send_messages)
+        self.assertTrue(st_ow.send_messages_in_threads)
+        self.assertTrue(st_ow.create_public_threads)
+        self.assertTrue(st_ow.create_private_threads)
+
+        # Double lock is rejected
+        interaction2 = _make_interaction(self.guild, self.mod)
+        interaction2.channel = channel
+        await _invoke_app_command(self.cog, self.cog.lock, interaction2)
+        embed2 = interaction2.followup.send.await_args.kwargs["embed"]
+        self.assertIn("já está trancado", embed2.description)
+
+        # Unlock restores exact pre-lock state and removes temporary staff overwrite
+        interaction3 = _make_interaction(self.guild, self.mod)
+        interaction3.channel = channel
+        await _invoke_app_command(self.cog, self.cog.unlock, interaction3)
+
+        ev_restored = channel.overwrites_for(self.everyone)
+        self.assertFalse(ev_restored.view_channel)
+        self.assertFalse(ev_restored.send_messages)
+        self.assertIsNone(ev_restored.send_messages_in_threads)
+
+        tr_restored = channel.overwrites_for(self.trombadinha)
+        self.assertTrue(tr_restored.view_channel)
+        self.assertTrue(tr_restored.send_messages)
+        self.assertIsNone(tr_restored.send_messages_in_threads)
+
+        self.assertNotIn(self.staff_role, channel.overwrites)
+        self.assertNotIn(500, self.locks)
+
+    async def test_unlock_rejects_channel_without_lock_record_and_never_resets_everyone(
+        self,
+    ) -> None:
+        channel = _FakeLockChannel(
+            501,
+            {self.everyone: discord.PermissionOverwrite(view_channel=False, send_messages=False)},
+        )
+        interaction = _make_interaction(self.guild, self.mod)
+        interaction.channel = channel
+
+        await _invoke_app_command(self.cog, self.cog.unlock, interaction)
+
+        embed = interaction.followup.send.await_args.kwargs["embed"]
+        self.assertIn("não está trancado", embed.description)
+        self.assertFalse(channel.overwrites_for(self.everyone).send_messages)
+
+    async def test_lock_warns_when_no_staff_roles_configured(self) -> None:
+        self.db.get_staff_roles = AsyncMock(return_value=[])
+        channel = _FakeLockChannel(
+            502,
+            {self.trombadinha: discord.PermissionOverwrite(view_channel=True, send_messages=True)},
+        )
+        interaction = _make_interaction(self.guild, self.mod)
+        interaction.channel = channel
+
+        await _invoke_app_command(self.cog, self.cog.lock, interaction)
+
+        embed = interaction.followup.send.await_args.kwargs["embed"]
+        self.assertIn("trancado com sucesso", embed.description)
+        self.assertIn("/add-staff", embed.description)
+
+    async def test_lock_rolls_back_on_forbidden_midway(self) -> None:
+        channel = _FakeLockChannel(
+            503,
+            {
+                self.everyone: discord.PermissionOverwrite(view_channel=False, send_messages=False),
+                self.trombadinha: discord.PermissionOverwrite(
+                    view_channel=True, send_messages=True
+                ),
+            },
+            fail_on_target_id=self.staff_role.id,
+        )
+        interaction = _make_interaction(self.guild, self.mod)
+        interaction.channel = channel
+
+        await _invoke_app_command(self.cog, self.cog.lock, interaction)
+
+        # Rollback restored Trombadinhas and did not save lock record
+        self.assertTrue(channel.overwrites_for(self.trombadinha).send_messages)
+        self.assertIsNone(channel.overwrites_for(self.trombadinha).send_messages_in_threads)
+        self.assertNotIn(503, self.locks)
+        embed = interaction.followup.send.await_args.kwargs["embed"]
+        self.assertIn("não tenho permissão", embed.description)
 
 
 if __name__ == "__main__":

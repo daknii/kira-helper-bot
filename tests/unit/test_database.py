@@ -53,7 +53,7 @@ class TestDatabaseMigrations(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(
                 _table_names(db_path),
-                {"warns", "guild_config", "user_xp", "user_profiles", "user_badges"},
+                {"warns", "guild_config", "user_xp", "user_profiles", "user_badges", "locked_channels"},
             )
             self.assertEqual(len(_table_info(db_path, "guild_config")), 16)
             backups = list(Path(tmp).glob("*.pre-migration-*.db"))
@@ -297,7 +297,7 @@ class TestDatabaseMigrations(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(
                 _table_names(db_path),
-                {"warns", "guild_config", "user_xp", "user_profiles", "user_badges"},
+                {"warns", "guild_config", "user_xp", "user_profiles", "user_badges", "locked_channels"},
             )
 
     async def test_backup_never_overwrites_existing_backup(self) -> None:
@@ -580,7 +580,7 @@ class TestOnlineVerifiedBackup(unittest.IsolatedAsyncioTestCase):
                 }
                 self.assertEqual(
                     tables,
-                    {"warns", "guild_config", "user_xp", "user_profiles", "user_badges"},
+                    {"warns", "guild_config", "user_xp", "user_profiles", "user_badges", "locked_channels"},
                 )
                 self.assertGreaterEqual(
                     conn.execute("SELECT COUNT(*) FROM user_xp").fetchone()[0], 0
@@ -938,6 +938,54 @@ class TestGuildConfigCache(unittest.IsolatedAsyncioTestCase):
             fresh = await db.get_guild_config(2)
             assert fresh is not None
             self.assertEqual(fresh["canal_logs"], 222)
+        finally:
+            await db.close()
+
+
+class TestLockedChannelsPersistence(unittest.IsolatedAsyncioTestCase):
+    async def test_save_get_and_delete_channel_lock(self) -> None:
+        db = Database(":memory:")
+        await db.init_db()
+        try:
+            self.assertIsNone(await db.get_channel_lock(12345))
+
+            snapshot = [
+                {
+                    "target_type": "role",
+                    "target_id": 1,
+                    "existed": True,
+                    "perms": {
+                        "send_messages": False,
+                        "send_messages_in_threads": None,
+                        "create_public_threads": None,
+                        "create_private_threads": None,
+                    },
+                },
+                {
+                    "target_type": "role",
+                    "target_id": 22,
+                    "existed": True,
+                    "perms": {
+                        "send_messages": True,
+                        "send_messages_in_threads": None,
+                        "create_public_threads": None,
+                        "create_private_threads": None,
+                    },
+                },
+            ]
+            await db.save_channel_lock(12345, 1, 99, "raid", snapshot)
+
+            record = await db.get_channel_lock(12345)
+            assert record is not None
+            self.assertEqual(record["channel_id"], 12345)
+            self.assertEqual(record["guild_id"], 1)
+            self.assertEqual(record["locked_by"], 99)
+            self.assertEqual(record["reason"], "raid")
+            self.assertEqual(record["overwrites"], snapshot)
+
+            self.assertTrue(await db.delete_channel_lock(12345))
+            self.assertFalse(await db.delete_channel_lock(12345))
+            self.assertIsNone(await db.get_channel_lock(12345))
         finally:
             await db.close()
 

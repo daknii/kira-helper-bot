@@ -18,6 +18,14 @@ if TYPE_CHECKING:
     from main import KiraBot
 
 
+LOCKED_PERMISSIONS: tuple[str, ...] = (
+    "send_messages",
+    "send_messages_in_threads",
+    "create_public_threads",
+    "create_private_threads",
+)
+
+
 def deduplicate_members(
     members: list[discord.Member | None],
 ) -> list[discord.Member]:
@@ -822,9 +830,51 @@ class Moderation(commands.Cog):
         )
         await self._send_log(interaction.guild, log_embed)
 
+    @staticmethod
+    def _snapshot_overwrite(
+        target: discord.Role | discord.Member,
+        existed: bool,
+        overwrite: discord.PermissionOverwrite,
+    ) -> dict[str, object]:
+        """Captura o estado atual das permissões bloqueáveis de um alvo no canal."""
+        target_type = "role" if isinstance(target, discord.Role) else "member"
+        perms = {perm: getattr(overwrite, perm, None) for perm in LOCKED_PERMISSIONS}
+        return {
+            "target_type": target_type,
+            "target_id": target.id,
+            "existed": existed,
+            "perms": perms,
+        }
+
+    @staticmethod
+    async def _restore_overwrite(
+        channel: discord.TextChannel,
+        target: discord.Role | discord.Member,
+        entry: dict[str, object],
+        *,
+        reason: str,
+    ) -> None:
+        """Restaura um overwrite de canal para o estado salvo no snapshot."""
+        if not entry.get("existed", True):
+            await channel.set_permissions(target, overwrite=None, reason=reason)
+            return
+
+        ow = channel.overwrites_for(target)
+        saved_perms = entry.get("perms")
+        if isinstance(saved_perms, dict):
+            for perm in LOCKED_PERMISSIONS:
+                if perm in saved_perms:
+                    setattr(ow, perm, saved_perms[perm])
+
+        is_empty = getattr(ow, "is_empty", None)
+        if callable(is_empty) and is_empty():
+            await channel.set_permissions(target, overwrite=None, reason=reason)
+        else:
+            await channel.set_permissions(target, overwrite=ow, reason=reason)
+
     @app_commands.command(
         name="lock",
-        description="tranca um canal de texto impedindo que @everyone envie mensagens.",
+        description="tranca um canal de texto permitindo apenas que a staff envie mensagens.",
     )
     @app_commands.describe(
         canal="canal a ser trancado (padrão: canal atual)",
@@ -854,31 +904,132 @@ class Moderation(commands.Cog):
             )
             return
 
-        overwrite = target_channel.overwrites_for(interaction.guild.default_role)
-        if overwrite.send_messages is False:
+        existing_lock = await self.bot.db.get_channel_lock(target_channel.id)
+        if existing_lock is not None:
             await interaction.followup.send(
                 embed=self._error_embed(f"{target_channel.mention} já está trancado."),
                 ephemeral=True,
             )
             return
 
-        overwrite.send_messages = False
-        try:
-            await target_channel.set_permissions(
-                interaction.guild.default_role,
-                overwrite=overwrite,
-                reason=f"{interaction.user}: {motivo}",
+        staff_role_ids = set(await self.bot.db.get_staff_roles(interaction.guild.id))
+        staff_roles: list[discord.Role] = []
+        for role_id in staff_role_ids:
+            role = interaction.guild.get_role(role_id)
+            if role is not None and not role.is_default():
+                staff_roles.append(role)
+
+        existing_overwrites = target_channel.overwrites
+        default_role = interaction.guild.default_role
+        bot_member = interaction.guild.me
+
+        planned: list[
+            tuple[discord.Role | discord.Member, dict[str, object], discord.PermissionOverwrite]
+        ] = []
+
+        # 1. @everyone: nega todas as permissões de envio/tópicos
+        everyone_existed = default_role in existing_overwrites
+        everyone_ow = target_channel.overwrites_for(default_role)
+        if any(getattr(everyone_ow, perm, None) is not False for perm in LOCKED_PERMISSIONS):
+            snap = self._snapshot_overwrite(default_role, everyone_existed, everyone_ow)
+            for perm in LOCKED_PERMISSIONS:
+                setattr(everyone_ow, perm, False)
+            planned.append((default_role, snap, everyone_ow))
+
+        # 2. Overwrites existentes de cargos/membros não-staff com alguma permissão liberada
+        for target, current_ow in existing_overwrites.items():
+            if target.id == default_role.id:
+                continue
+            if isinstance(target, discord.Role):
+                if target.id in staff_role_ids:
+                    continue
+            else:
+                if bot_member is not None and target.id == bot_member.id:
+                    continue
+                if getattr(target.guild_permissions, "administrator", False):
+                    continue
+                if any(r.id in staff_role_ids for r in getattr(target, "roles", [])):
+                    continue
+
+            if not any(getattr(current_ow, perm, None) is True for perm in LOCKED_PERMISSIONS):
+                continue
+
+            ow = target_channel.overwrites_for(target)
+            snap = self._snapshot_overwrite(target, True, ow)
+            for perm in LOCKED_PERMISSIONS:
+                setattr(ow, perm, False)
+            planned.append((target, snap, ow))
+
+        # 3. Cargos de staff configurados: libera envio/tópicos sem tocar em view_channel
+        for role in staff_roles:
+            role_existed = role in existing_overwrites
+            ow = target_channel.overwrites_for(role)
+            if all(getattr(ow, perm, None) is True for perm in LOCKED_PERMISSIONS):
+                continue
+            snap = self._snapshot_overwrite(role, role_existed, ow)
+            for perm in LOCKED_PERMISSIONS:
+                setattr(ow, perm, True)
+            planned.append((role, snap, ow))
+
+        # 4. Garante que o próprio bot consiga enviar mensagens no canal caso não seja admin/staff
+        if bot_member is not None and not getattr(
+            bot_member.guild_permissions, "administrator", False
+        ):
+            bot_has_staff = any(
+                r.id in staff_role_ids for r in getattr(bot_member, "roles", [])
             )
+            if not bot_has_staff:
+                bot_existed = bot_member in existing_overwrites
+                bot_ow = target_channel.overwrites_for(bot_member)
+                if getattr(bot_ow, "send_messages", None) is not True:
+                    snap = self._snapshot_overwrite(bot_member, bot_existed, bot_ow)
+                    bot_ow.send_messages = True
+                    planned.append((bot_member, snap, bot_ow))
+
+        applied: list[tuple[discord.Role | discord.Member, dict[str, object]]] = []
+        reason_text = f"{interaction.user}: {motivo}"
+        try:
+            for target, snap, new_ow in planned:
+                await target_channel.set_permissions(
+                    target,
+                    overwrite=new_ow,
+                    reason=reason_text,
+                )
+                applied.append((target, snap))
         except (discord.Forbidden, discord.HTTPException):
+            for prev_target, prev_snap in reversed(applied):
+                try:
+                    await self._restore_overwrite(
+                        target_channel,
+                        prev_target,
+                        prev_snap,
+                        reason="reversão de falha ao trancar canal",
+                    )
+                except (discord.Forbidden, discord.HTTPException):
+                    pass
             await interaction.followup.send(
                 embed=self._error_embed("não tenho permissão para alterar este canal."),
                 ephemeral=True,
             )
             return
 
+        await self.bot.db.save_channel_lock(
+            target_channel.id,
+            interaction.guild.id,
+            interaction.user.id,
+            motivo,
+            [snap for _, snap in applied],
+        )
+
+        confirm_lines = [f"{target_channel.mention} trancado com sucesso."]
+        if not staff_roles:
+            confirm_lines.append(
+                "aviso · nenhum cargo staff configurado. apenas administradores podem enviar mensagens — use `/add-staff` para configurar."
+            )
+
         await interaction.followup.send(
             embed=discord.Embed(
-                description=f"{target_channel.mention} trancado com sucesso.",
+                description="\n".join(confirm_lines),
                 color=DEFAULT_COLOR,
             ),
             ephemeral=True,
@@ -888,7 +1039,7 @@ class Moderation(commands.Cog):
             await target_channel.send(
                 embed=discord.Embed(
                     title="canal trancado",
-                    description=f"motivo · {motivo}",
+                    description=f"apenas a staff pode enviar mensagens.\nmotivo · {motivo}",
                     color=DEFAULT_COLOR,
                 )
             )
@@ -936,27 +1087,45 @@ class Moderation(commands.Cog):
             )
             return
 
-        overwrite = target_channel.overwrites_for(interaction.guild.default_role)
-        if overwrite.send_messages is not False:
+        lock_record = await self.bot.db.get_channel_lock(target_channel.id)
+        if lock_record is None:
             await interaction.followup.send(
                 embed=self._error_embed(f"{target_channel.mention} não está trancado."),
                 ephemeral=True,
             )
             return
 
-        overwrite.send_messages = None
+        saved_overwrites = lock_record.get("overwrites", [])
+        reason_text = f"destrancado por {interaction.user}"
         try:
-            await target_channel.set_permissions(
-                interaction.guild.default_role,
-                overwrite=overwrite,
-                reason=f"destrancado por {interaction.user}",
-            )
+            if isinstance(saved_overwrites, list):
+                for entry in saved_overwrites:
+                    if not isinstance(entry, dict):
+                        continue
+                    target_type = entry.get("target_type")
+                    target_id = entry.get("target_id")
+                    if not isinstance(target_id, int):
+                        continue
+                    if target_type == "role":
+                        target = interaction.guild.get_role(target_id)
+                    else:
+                        target = interaction.guild.get_member(target_id)
+                    if target is None:
+                        continue
+                    await self._restore_overwrite(
+                        target_channel,
+                        target,
+                        entry,
+                        reason=reason_text,
+                    )
         except (discord.Forbidden, discord.HTTPException):
             await interaction.followup.send(
                 embed=self._error_embed("não tenho permissão para alterar este canal."),
                 ephemeral=True,
             )
             return
+
+        await self.bot.db.delete_channel_lock(target_channel.id)
 
         await interaction.followup.send(
             embed=discord.Embed(

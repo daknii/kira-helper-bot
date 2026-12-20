@@ -420,6 +420,15 @@ class Database:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(guild_id, user_id, name)
             );
+
+            CREATE TABLE IF NOT EXISTS locked_channels (
+                channel_id INTEGER PRIMARY KEY,
+                guild_id INTEGER NOT NULL,
+                locked_by INTEGER NOT NULL,
+                reason TEXT DEFAULT '',
+                overwrites_json TEXT NOT NULL,
+                locked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
             """
         )
 
@@ -978,6 +987,71 @@ class Database:
         ) as cursor:
             rows = await cursor.fetchall()
             return list(rows)
+
+    async def get_channel_lock(self, channel_id: int) -> dict[str, object] | None:
+        """Retorna o snapshot de bloqueio ativo de um canal, ou None se não estiver trancado."""
+        assert self.conn is not None
+        async with self.conn.execute(
+            """
+            SELECT channel_id, guild_id, locked_by, reason, overwrites_json, locked_at
+            FROM locked_channels
+            WHERE channel_id = ?
+            """,
+            (channel_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+            if row is None:
+                return None
+            try:
+                overwrites = json.loads(row["overwrites_json"])
+            except (TypeError, json.JSONDecodeError):
+                overwrites = []
+            if not isinstance(overwrites, list):
+                overwrites = []
+            return {
+                "channel_id": int(row["channel_id"]),
+                "guild_id": int(row["guild_id"]),
+                "locked_by": int(row["locked_by"]),
+                "reason": str(row["reason"] or ""),
+                "overwrites": overwrites,
+                "locked_at": row["locked_at"],
+            }
+
+    async def save_channel_lock(
+        self,
+        channel_id: int,
+        guild_id: int,
+        locked_by: int,
+        reason: str,
+        overwrites: list[dict[str, object]],
+    ) -> None:
+        """Salva ou atualiza o snapshot de permissões de um canal trancado."""
+        assert self.conn is not None
+        payload = json.dumps(overwrites, ensure_ascii=False)
+        await self.conn.execute(
+            """
+            INSERT INTO locked_channels (channel_id, guild_id, locked_by, reason, overwrites_json, locked_at)
+            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(channel_id) DO UPDATE SET
+                guild_id = excluded.guild_id,
+                locked_by = excluded.locked_by,
+                reason = excluded.reason,
+                overwrites_json = excluded.overwrites_json,
+                locked_at = CURRENT_TIMESTAMP
+            """,
+            (channel_id, guild_id, locked_by, reason, payload),
+        )
+        await self.conn.commit()
+
+    async def delete_channel_lock(self, channel_id: int) -> bool:
+        """Remove o registro de bloqueio de um canal."""
+        assert self.conn is not None
+        cursor = await self.conn.execute(
+            "DELETE FROM locked_channels WHERE channel_id = ?",
+            (channel_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
 
     async def close(self) -> None:
         """Fecha a conexão com o banco de dados."""
