@@ -106,6 +106,13 @@ class TestSharedPostgresBridge(unittest.IsolatedAsyncioTestCase):
         pg = SharedPostgres("postgresql://fake/db")
         conn = MagicMock()
         conn.execute = AsyncMock()
+        conn.fetch = AsyncMock(
+            return_value=[
+                {"column_name": "cargo_trombadinha"},
+                {"column_name": "cargo_valentao"},
+                {"column_name": "cargo_delinquente"},
+            ]
+        )
         acq_ctx = MagicMock()
         acq_ctx.__aenter__ = AsyncMock(return_value=conn)
         acq_ctx.__aexit__ = AsyncMock(return_value=None)
@@ -118,6 +125,39 @@ class TestSharedPostgresBridge(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("CREATE TABLE IF NOT EXISTS guild_config" in sql for sql in executed_sql))
         self.assertTrue(any("CREATE TABLE IF NOT EXISTS warns" in sql for sql in executed_sql))
         self.assertTrue(any("idx_warns_guild_user" in sql for sql in executed_sql))
+
+    async def test_ensure_kira_schema_renames_legacy_division_columns(self) -> None:
+        pg = SharedPostgres("postgresql://fake/db")
+        conn = MagicMock()
+        conn.execute = AsyncMock()
+        conn.fetch = AsyncMock(
+            return_value=[
+                {"column_name": "cargo_recrutados"},
+                {"column_name": "cargo_aprendiz"},
+                {"column_name": "cargo_samurai"},
+            ]
+        )
+        acq_ctx = MagicMock()
+        acq_ctx.__aenter__ = AsyncMock(return_value=conn)
+        acq_ctx.__aexit__ = AsyncMock(return_value=None)
+        pool = MagicMock()
+        pool.acquire.return_value = acq_ctx
+        pg._pool = pool
+
+        await pg.ensure_kira_schema()
+        executed_sql = [str(call.args[0]) for call in conn.execute.await_args_list]
+        self.assertIn(
+            "ALTER TABLE guild_config RENAME COLUMN cargo_recrutados TO cargo_trombadinha",
+            executed_sql,
+        )
+        self.assertIn(
+            "ALTER TABLE guild_config RENAME COLUMN cargo_aprendiz TO cargo_valentao",
+            executed_sql,
+        )
+        self.assertIn(
+            "ALTER TABLE guild_config RENAME COLUMN cargo_samurai TO cargo_delinquente",
+            executed_sql,
+        )
 
     async def test_guild_config_cache_and_invalidation(self) -> None:
         pg = SharedPostgres("postgresql://fake/db")

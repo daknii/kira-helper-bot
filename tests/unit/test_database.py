@@ -194,9 +194,9 @@ class TestDatabaseMigrations(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(g10["canal_logs"], 201)
                 self.assertEqual(db.parse_staff_roles(g10["staff_role_ids"]), [401, 402])
                 self.assertEqual(g10["canal_armadilha"], 501)
-                self.assertEqual(g10["cargo_recrutados"], 601)
-                self.assertEqual(g10["cargo_aprendiz"], 602)
-                self.assertEqual(g10["cargo_samurai"], 603)
+                self.assertEqual(g10["cargo_trombadinha"], 601)
+                self.assertEqual(g10["cargo_valentao"], 602)
+                self.assertEqual(g10["cargo_delinquente"], 603)
                 self.assertEqual(db.parse_rank_roles(g10["rank_role_ids"]), {"imperador": 701})
                 self.assertEqual(g10["canal_levelup"], 801)
                 self.assertEqual(g10["automod_anti_invite"], 1)
@@ -206,7 +206,7 @@ class TestDatabaseMigrations(unittest.IsolatedAsyncioTestCase):
                 # Guild 20: falls back to log_channel_id and rescues cargo_staff when staff_role_ids is '[]'
                 self.assertEqual(g20["canal_logs"], 202)
                 self.assertEqual(db.parse_staff_roles(g20["staff_role_ids"]), [302])
-                self.assertEqual(g20["cargo_recrutados"], 611)
+                self.assertEqual(g20["cargo_trombadinha"], 611)
                 self.assertEqual(g20["canal_levelup"], 802)
                 self.assertEqual(g20["automod_anti_flood"], 1)
             finally:
@@ -238,7 +238,7 @@ class TestDatabaseMigrations(unittest.IsolatedAsyncioTestCase):
                 assert cfg is not None
                 self.assertEqual(cfg["canal_logs"], 70)
                 self.assertEqual(db.parse_staff_roles(cfg["staff_role_ids"]), [71])
-                self.assertEqual(cfg["cargo_recrutados"], 72)
+                self.assertEqual(cfg["cargo_trombadinha"], 72)
             finally:
                 await db.close()
 
@@ -287,7 +287,7 @@ class TestDatabaseMigrations(unittest.IsolatedAsyncioTestCase):
                 cfg = await db.get_guild_config(42)
                 assert cfg is not None
                 self.assertEqual(cfg["canal_logs"], 1)
-                self.assertEqual(cfg["cargo_samurai"], 10)
+                self.assertEqual(cfg["cargo_delinquente"], 10)
                 self.assertEqual(cfg["rank_role_ids"], "{}")
                 self.assertIsNone(cfg["canal_levelup"])
                 self.assertEqual(cfg["automod_anti_invite"], 0)
@@ -715,17 +715,21 @@ class TestGuildConfigCache(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone((await db.get_guild_config(1))["canal_armadilha"])  # type: ignore[index]
 
             await db.set_division_roles(
-                1, cargo_recrutados=11, cargo_aprendiz=12, cargo_samurai=13
+                1, cargo_trombadinha=11, cargo_valentao=12, cargo_delinquente=13
             )
             cfg = await db.get_guild_config(1)
             assert cfg is not None
             self.assertEqual(
-                (cfg["cargo_recrutados"], cfg["cargo_aprendiz"], cfg["cargo_samurai"]),
+                (cfg["cargo_trombadinha"], cfg["cargo_valentao"], cfg["cargo_delinquente"]),
                 (11, 12, 13),
             )
 
-            await db.upsert_rank_roles(1, {"samurai": 13})
-            self.assertEqual(await db.get_rank_roles(1), {"samurai": 13})
+            await db.upsert_rank_roles(1, {"delinquente": 13})
+            self.assertEqual(await db.get_rank_roles(1), {"delinquente": 13})
+            self.assertEqual(
+                db.parse_rank_roles('{"recrutados": 1, "aprendiz": 2, "samurai": 3}'),
+                {"trombadinha": 1, "valentao": 2, "delinquente": 3},
+            )
 
             await db.update_automod_config(
                 1, anti_invite=True, anti_flood=True, warn_escalation=True

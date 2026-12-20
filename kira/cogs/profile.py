@@ -96,9 +96,9 @@ RANK_HIERARCHY: list[tuple[str, str, str, str]] = [
     ("conselheiro", "Conselheiro", "alto escalão", "#C5CCD6"),
     ("mensageiro", "Mensageiro", "alto escalão", "#B388FF"),
     ("shogun", "Shogun", "divisão", "#B9383C"),
-    ("samurai", "Samurai", "divisão", "#9CA3AF"),
-    ("aprendiz", "Aprendiz", "divisão", "#8B95A5"),
-    ("recrutados", "Recrutados", "divisão", "#E2E8F0"),
+    ("delinquente", "Delinquente", "divisão", "#9CA3AF"),
+    ("valentao", "Valentão", "divisão", "#8B95A5"),
+    ("trombadinha", "Trombadinha", "divisão", "#E2E8F0"),
     ("aliados", "Aliados", "aliado", "#C22B78"),
 ]
 
@@ -133,9 +133,9 @@ def _resolve_member_rank(
     config_role_map: dict[str, int | None] = {}
     if config is not None:
         config_role_map = {
-            "samurai": config["cargo_samurai"],  # type: ignore[index]
-            "aprendiz": config["cargo_aprendiz"],  # type: ignore[index]
-            "recrutados": config["cargo_recrutados"],  # type: ignore[index]
+            "delinquente": config["cargo_delinquente"],  # type: ignore[index]
+            "valentao": config["cargo_valentao"],  # type: ignore[index]
+            "trombadinha": config["cargo_trombadinha"],  # type: ignore[index]
         }
         custom_ranks = Database.parse_rank_roles(config["rank_role_ids"])  # type: ignore[index]
         for rank_key, role_id in custom_ranks.items():

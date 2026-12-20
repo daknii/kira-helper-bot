@@ -21,9 +21,9 @@ GUILD_CONFIG_COLUMNS: tuple[tuple[str, str], ...] = (
     ("canal_saida", "INTEGER"),
     ("canal_punicoes", "INTEGER"),
     ("canal_armadilha", "INTEGER"),
-    ("cargo_recrutados", "INTEGER"),
-    ("cargo_aprendiz", "INTEGER"),
-    ("cargo_samurai", "INTEGER"),
+    ("cargo_trombadinha", "INTEGER"),
+    ("cargo_valentao", "INTEGER"),
+    ("cargo_delinquente", "INTEGER"),
     ("rank_role_ids", "TEXT DEFAULT '{}'"),
     ("canal_levelup", "INTEGER"),
     ("automod_anti_invite", "INTEGER DEFAULT 0"),
@@ -41,6 +41,9 @@ LEGACY_GUILD_CONFIG_COLUMNS: frozenset[str] = frozenset(
         "leave_channel_id",
         "punishments_channel_id",
         "canal_analise_divisao",
+        "cargo_recrutados",
+        "cargo_aprendiz",
+        "cargo_samurai",
     }
 )
 
@@ -50,6 +53,15 @@ _LEGACY_CHANNEL_MAP: dict[str, str] = {
     "canal_entrada": "welcome_channel_id",
     "canal_saida": "leave_channel_id",
     "canal_punicoes": "punishments_channel_id",
+    "cargo_trombadinha": "cargo_recrutados",
+    "cargo_valentao": "cargo_aprendiz",
+    "cargo_delinquente": "cargo_samurai",
+}
+
+_LEGACY_RANK_KEY_ALIASES: dict[str, str] = {
+    "recrutados": "trombadinha",
+    "aprendiz": "valentao",
+    "samurai": "delinquente",
 }
 
 _TEXT_DEFAULT_COLUMNS: dict[str, str] = {
@@ -138,6 +150,7 @@ class Database:
         if not isinstance(data, dict):
             return {}
         result: dict[str, int] = {}
+        canonical_keys: set[str] = set()
         for key, value in data.items():
             if not isinstance(key, str):
                 continue
@@ -145,7 +158,14 @@ class Database:
                 role_id = int(value)
             except (TypeError, ValueError):
                 continue
-            result[key.strip().lower()] = role_id
+            normalized = key.strip().lower()
+            mapped = _LEGACY_RANK_KEY_ALIASES.get(normalized)
+            if mapped is not None:
+                if mapped not in canonical_keys:
+                    result[mapped] = role_id
+            else:
+                result[normalized] = role_id
+                canonical_keys.add(normalized)
         return result
 
     def _next_pre_migration_backup_path(self) -> Path:
@@ -455,9 +475,9 @@ class Database:
                 canal_saida,
                 canal_punicoes,
                 canal_armadilha,
-                cargo_recrutados,
-                cargo_aprendiz,
-                cargo_samurai,
+                cargo_trombadinha,
+                cargo_valentao,
+                cargo_delinquente,
                 rank_role_ids,
                 canal_levelup,
                 automod_anti_invite,
@@ -571,9 +591,9 @@ class Database:
         self,
         guild_id: int,
         *,
-        cargo_recrutados: int,
-        cargo_aprendiz: int,
-        cargo_samurai: int | None = None,
+        cargo_trombadinha: int,
+        cargo_valentao: int,
+        cargo_delinquente: int | None = None,
     ) -> aiosqlite.Row:
         """Salva os cargos usados no painel de testes de divisão."""
         assert self.conn is not None
@@ -581,17 +601,17 @@ class Database:
             """
             INSERT INTO guild_config (
                 guild_id,
-                cargo_recrutados,
-                cargo_aprendiz,
-                cargo_samurai
+                cargo_trombadinha,
+                cargo_valentao,
+                cargo_delinquente
             )
             VALUES (?, ?, ?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET
-                cargo_recrutados = excluded.cargo_recrutados,
-                cargo_aprendiz = excluded.cargo_aprendiz,
-                cargo_samurai = excluded.cargo_samurai
+                cargo_trombadinha = excluded.cargo_trombadinha,
+                cargo_valentao = excluded.cargo_valentao,
+                cargo_delinquente = excluded.cargo_delinquente
             """,
-            (guild_id, cargo_recrutados, cargo_aprendiz, cargo_samurai),
+            (guild_id, cargo_trombadinha, cargo_valentao, cargo_delinquente),
         )
         await self.conn.commit()
         self.invalidate_guild_config_cache(guild_id)

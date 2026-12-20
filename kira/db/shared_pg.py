@@ -91,9 +91,9 @@ class SharedPostgres:
                     canal_saida BIGINT,
                     canal_punicoes BIGINT,
                     canal_armadilha BIGINT,
-                    cargo_recrutados BIGINT,
-                    cargo_aprendiz BIGINT,
-                    cargo_samurai BIGINT,
+                    cargo_trombadinha BIGINT,
+                    cargo_valentao BIGINT,
+                    cargo_delinquente BIGINT,
                     rank_role_ids TEXT NOT NULL DEFAULT '{}',
                     canal_levelup BIGINT,
                     automod_anti_invite INTEGER NOT NULL DEFAULT 0,
@@ -120,6 +120,35 @@ class SharedPostgres:
                     ON warns (guild_id, user_id, id)
                 """
             )
+            col_rows = await conn.fetch(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'guild_config'
+                """
+            )
+            existing_cols = {str(r["column_name"]) for r in col_rows}
+            for old_col, new_col in (
+                ("cargo_recrutados", "cargo_trombadinha"),
+                ("cargo_aprendiz", "cargo_valentao"),
+                ("cargo_samurai", "cargo_delinquente"),
+            ):
+                if old_col in existing_cols and new_col not in existing_cols:
+                    await conn.execute(
+                        f"ALTER TABLE guild_config RENAME COLUMN {old_col} TO {new_col}"
+                    )
+                elif old_col in existing_cols and new_col in existing_cols:
+                    await conn.execute(
+                        f"UPDATE guild_config SET {new_col} = COALESCE({new_col}, {old_col})"
+                    )
+                    await conn.execute(
+                        f"ALTER TABLE guild_config DROP COLUMN {old_col}"
+                    )
+                elif new_col not in existing_cols:
+                    await conn.execute(
+                        f"ALTER TABLE guild_config ADD COLUMN {new_col} BIGINT"
+                    )
 
     async def close(self) -> None:
         if self._pool is not None:
@@ -425,9 +454,9 @@ class SharedPostgres:
                 canal_saida,
                 canal_punicoes,
                 canal_armadilha,
-                cargo_recrutados,
-                cargo_aprendiz,
-                cargo_samurai,
+                cargo_trombadinha,
+                cargo_valentao,
+                cargo_delinquente,
                 rank_role_ids,
                 canal_levelup,
                 automod_anti_invite,
@@ -532,9 +561,9 @@ class SharedPostgres:
         self,
         guild_id: int,
         *,
-        cargo_recrutados: int,
-        cargo_aprendiz: int,
-        cargo_samurai: int | None = None,
+        cargo_trombadinha: int,
+        cargo_valentao: int,
+        cargo_delinquente: int | None = None,
     ) -> dict[str, Any]:
         """Salva os cargos usados no painel de testes de divisão."""
         gid = int(guild_id)
@@ -543,20 +572,20 @@ class SharedPostgres:
             """
             INSERT INTO guild_config (
                 guild_id,
-                cargo_recrutados,
-                cargo_aprendiz,
-                cargo_samurai
+                cargo_trombadinha,
+                cargo_valentao,
+                cargo_delinquente
             )
             VALUES ($1, $2, $3, $4)
             ON CONFLICT (guild_id) DO UPDATE SET
-                cargo_recrutados = EXCLUDED.cargo_recrutados,
-                cargo_aprendiz = EXCLUDED.cargo_aprendiz,
-                cargo_samurai = EXCLUDED.cargo_samurai
+                cargo_trombadinha = EXCLUDED.cargo_trombadinha,
+                cargo_valentao = EXCLUDED.cargo_valentao,
+                cargo_delinquente = EXCLUDED.cargo_delinquente
             """,
             gid,
-            int(cargo_recrutados),
-            int(cargo_aprendiz),
-            int(cargo_samurai) if cargo_samurai is not None else None,
+            int(cargo_trombadinha),
+            int(cargo_valentao),
+            int(cargo_delinquente) if cargo_delinquente is not None else None,
         )
         self.invalidate_guild_config_cache(gid)
         row = await self.get_guild_config(gid)
@@ -769,7 +798,7 @@ class SharedPostgres:
             SELECT
                 guild_id, canal_logs, categoria_tickets, staff_role_ids,
                 canal_entrada, canal_saida, canal_punicoes, canal_armadilha,
-                cargo_recrutados, cargo_aprendiz, cargo_samurai, rank_role_ids,
+                cargo_trombadinha, cargo_valentao, cargo_delinquente, rank_role_ids,
                 canal_levelup, automod_anti_invite, automod_anti_flood,
                 warn_escalation_enabled
             FROM guild_config
@@ -870,7 +899,7 @@ class SharedPostgres:
                     INSERT INTO guild_config (
                         guild_id, canal_logs, categoria_tickets, staff_role_ids,
                         canal_entrada, canal_saida, canal_punicoes, canal_armadilha,
-                        cargo_recrutados, cargo_aprendiz, cargo_samurai, rank_role_ids,
+                        cargo_trombadinha, cargo_valentao, cargo_delinquente, rank_role_ids,
                         canal_levelup, automod_anti_invite, automod_anti_flood,
                         warn_escalation_enabled
                     )
@@ -885,9 +914,9 @@ class SharedPostgres:
                     int(row["canal_saida"]) if row["canal_saida"] is not None else None,
                     int(row["canal_punicoes"]) if row["canal_punicoes"] is not None else None,
                     int(row["canal_armadilha"]) if row["canal_armadilha"] is not None else None,
-                    int(row["cargo_recrutados"]) if row["cargo_recrutados"] is not None else None,
-                    int(row["cargo_aprendiz"]) if row["cargo_aprendiz"] is not None else None,
-                    int(row["cargo_samurai"]) if row["cargo_samurai"] is not None else None,
+                    int(row["cargo_trombadinha"]) if row["cargo_trombadinha"] is not None else None,
+                    int(row["cargo_valentao"]) if row["cargo_valentao"] is not None else None,
+                    int(row["cargo_delinquente"]) if row["cargo_delinquente"] is not None else None,
                     str(row["rank_role_ids"] or "{}"),
                     int(row["canal_levelup"]) if row["canal_levelup"] is not None else None,
                     int(row["automod_anti_invite"] or 0),

@@ -289,9 +289,9 @@ class Setup(commands.Cog):
         conselheiro="cargo de Conselheiro",
         mensageiro="cargo de Mensageiro",
         shogun="cargo de Shogun",
-        samurai="cargo de Samurai",
-        aprendiz="cargo de Aprendiz",
-        recrutados="cargo de Recrutados",
+        delinquente="cargo de Delinquente",
+        valentao="cargo de Valentão",
+        trombadinha="cargo de Trombadinha",
         aliados="cargo de Aliados",
     )
     @app_commands.default_permissions(administrator=True)
@@ -306,9 +306,9 @@ class Setup(commands.Cog):
         conselheiro: discord.Role | None = None,
         mensageiro: discord.Role | None = None,
         shogun: discord.Role | None = None,
-        samurai: discord.Role | None = None,
-        aprendiz: discord.Role | None = None,
-        recrutados: discord.Role | None = None,
+        delinquente: discord.Role | None = None,
+        valentao: discord.Role | None = None,
+        trombadinha: discord.Role | None = None,
         aliados: discord.Role | None = None,
     ) -> None:
         assert interaction.guild is not None
@@ -321,9 +321,9 @@ class Setup(commands.Cog):
             ("conselheiro", "Conselheiro", conselheiro),
             ("mensageiro", "Mensageiro", mensageiro),
             ("shogun", "Shogun", shogun),
-            ("samurai", "Samurai", samurai),
-            ("aprendiz", "Aprendiz", aprendiz),
-            ("recrutados", "Recrutados", recrutados),
+            ("delinquente", "Delinquente", delinquente),
+            ("valentao", "Valentão", valentao),
+            ("trombadinha", "Trombadinha", trombadinha),
             ("aliados", "Aliados", aliados),
         ]
 

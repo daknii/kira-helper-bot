@@ -96,8 +96,8 @@ class TestTicketViewsAndModals(unittest.IsolatedAsyncioTestCase):
         guild.name = "Guild"
         channel = MagicMock(spec=discord.TextChannel)
         channel.id = 77
-        channel.name = "teste-aprendiz"
-        channel.topic = "divisao:aprendiz · user_id:100"
+        channel.name = "teste-valentao"
+        channel.topic = "divisao:valentao · user_id:100"
         evaluator = MagicMock(spec=discord.Member)
         evaluator.id = 200
         evaluator.mention = "<@200>"

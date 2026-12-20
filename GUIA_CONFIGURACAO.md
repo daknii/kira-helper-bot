@@ -17,7 +17,7 @@ python main.py
 - **Discord Developer Portal → Bot → Privileged Gateway Intents:** ative **ambos**:
   - **SERVER MEMBERS INTENT** (eventos de entrada/saída e leitura de membros/cargos).
   - **MESSAGE CONTENT INTENT** (obrigatório para o filtro anti-convite do `/automod` e detecção de conteúdo de mensagens).
-- **Hierarquia de Cargos no servidor:** arraste o cargo do bot para **acima** dos cargos dos membros comuns e dos cargos de divisão (`Aprendiz`, `Samurai`) para que `/timeout`, `/kick`, `/ban`, testes de divisão e tickets funcionem corretamente.
+- **Hierarquia de Cargos no servidor:** arraste o cargo do bot para **acima** dos cargos dos membros comuns e dos cargos de divisão (`Valentão`, `Delinquente`) para que `/timeout`, `/kick`, `/ban`, testes de divisão e tickets funcionem corretamente.
 
 ### Variáveis de ambiente opcionais (`.env`)
 - `DISCORD_TOKEN` *(obrigatório)* — token do bot.
@@ -79,12 +79,12 @@ Em qualquer canal (restrito a **Administradores**), execute `/configurar`:
 
 3. **Canal de Testes de Divisão:**
    ```text
-   /setup-divisoes cargo_recrutados:@Recrutados cargo_aprendiz:@Aprendiz cargo_samurai:@Samurai
+   /setup-divisoes cargo_trombadinha:@Trombadinha cargo_valentao:@Valentão cargo_delinquente:@Delinquente
    ```
-   Salva os cargos das divisões e publica o painel com os botões persistentes **teste · aprendiz** (exige `Recrutados`) e **teste · samurai** (exige `Aprendiz`).
+   Salva os cargos das divisões e publica o painel com os botões persistentes **teste · valentão** (exige `Trombadinha`) e **teste · delinquente** (exige `Valentão`).
    - Ao clicar, o bot cria um canal privado na categoria `categoria_tickets`.
    - Dentro do canal, a staff tem os botões **aprovar**, **reprovar** e **fechar ticket**:
-     - **aprovar**: atribui automaticamente o novo cargo (`Aprendiz` ou `Samurai`), mantendo `Recrutados` (e removendo `Aprendiz` ao subir para `Samurai`), e registra em `canal_logs`.
+     - **aprovar**: atribui automaticamente o novo cargo (`Valentão` ou `Delinquente`), mantendo `Trombadinha` (e removendo `Valentão` ao subir para `Delinquente`), e registra em `canal_logs`.
      - **reprovar**: informa o resultado no canal sem alterar cargos e registra em `canal_logs`.
      - **fechar ticket**: gera transcript `.txt` no `canal_logs` e deleta o canal após 5s.
 
@@ -136,7 +136,7 @@ Em qualquer canal (restrito a **Administradores**), execute `/configurar`:
 
 ## 6. Perfil em Imagem, Patentes e Badges
 
-- `/perfil [membro]` — gera e envia o card visual em PNG (`900x470`) com patente atual (`Imperador`, `Imperatriz`, `Monarca`, `Fundadores`, `Conselheiro`, `Mensageiro`, `Shogun`, `Samurai`, `Aprendiz`, `Recrutados`, `Aliados`), nível/XP, datas, bio e badges.
+- `/perfil [membro]` — gera e envia o card visual em PNG (`900x470`) com patente atual (`Imperador`, `Imperatriz`, `Monarca`, `Fundadores`, `Conselheiro`, `Mensageiro`, `Shogun`, `Delinquente`, `Valentão`, `Trombadinha`, `Aliados`), nível/XP, datas, bio e badges.
 - `/configurar-patentes` *(admin)* — vincula cada patente do `/perfil` ao cargo exato do servidor (sem parâmetros, lista o mapeamento atual).
 - `/editar-perfil` — abre o formulário para o membro personalizar **bio**, **cor de destaque (hex)** e **URL de banner**.
   - **Segurança de banner:** apenas links públicos **`https://`** (PNG/JPEG/WebP, até 5 MB) são aceitos; `http://`, `localhost` e endereços internos/privados são bloqueados.

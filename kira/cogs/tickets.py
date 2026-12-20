@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("kira_bot.tickets")
 
 TOPIC_USER_RE = re.compile(r"user_id:(\d+)")
-TOPIC_DIVISION_RE = re.compile(r"divisao:(aprendiz|samurai)")
+TOPIC_DIVISION_RE = re.compile(r"divisao:(valentao|delinquente)")
 CHANNEL_SLUG_RE = re.compile(r"[^a-z0-9-]+")
 
 _closing_channels: set[int] = set()
@@ -367,7 +367,7 @@ class DivisionTicketControlView(_SafeTicketView):
         _evaluating_channels.add(channel.id)
         try:
             config = await bot.db.get_guild_config(guild.id)
-            division_label = "aprendiz" if division_key == "aprendiz" else "samurai"
+            division_label = "valentão" if division_key == "valentao" else "delinquente"
 
             target = guild.get_member(owner_id)
             if target is None:
@@ -387,12 +387,12 @@ class DivisionTicketControlView(_SafeTicketView):
                     )
                     return
 
-                if division_key == "aprendiz":
-                    new_role_id = config["cargo_aprendiz"] if config else None
+                if division_key == "valentao":
+                    new_role_id = config["cargo_valentao"] if config else None
                     old_role_id = None
                 else:
-                    new_role_id = config["cargo_samurai"] if config else None
-                    old_role_id = config["cargo_aprendiz"] if config else None
+                    new_role_id = config["cargo_delinquente"] if config else None
+                    old_role_id = config["cargo_valentao"] if config else None
 
                 if not new_role_id:
                     await interaction.followup.send(
@@ -737,34 +737,34 @@ class TicketOpenView(_SafeTicketView):
 
 
 class DivisionTicketOpenView(_SafeTicketView):
-    """View persistente do painel de testes de divisão (Aprendiz / Samurai)."""
+    """View persistente do painel de testes de divisão (Valentão / Delinquente)."""
 
     def __init__(self) -> None:
         super().__init__(timeout=None)
 
     @discord.ui.button(
-        label="teste · aprendiz",
+        label="teste · valentão",
         style=discord.ButtonStyle.secondary,
-        custom_id="divisao:open:aprendiz",
+        custom_id="divisao:open:valentao",
     )
-    async def open_aprendiz(
+    async def open_valentao(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button[DivisionTicketOpenView],
     ) -> None:
-        await self._handle_click(interaction, "aprendiz")
+        await self._handle_click(interaction, "valentao")
 
     @discord.ui.button(
-        label="teste · samurai",
+        label="teste · delinquente",
         style=discord.ButtonStyle.secondary,
-        custom_id="divisao:open:samurai",
+        custom_id="divisao:open:delinquente",
     )
-    async def open_samurai(
+    async def open_delinquente(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button[DivisionTicketOpenView],
     ) -> None:
-        await self._handle_click(interaction, "samurai")
+        await self._handle_click(interaction, "delinquente")
 
     async def _handle_click(
         self,
@@ -813,11 +813,11 @@ class DivisionTicketOpenView(_SafeTicketView):
         config = await bot.db.get_guild_config(guild.id)
         staff_ids = await bot.db.get_staff_roles(guild.id)
 
-        recrutados_id = config["cargo_recrutados"] if config else None
-        aprendiz_id = config["cargo_aprendiz"] if config else None
-        samurai_id = config["cargo_samurai"] if config else None
+        trombadinha_id = config["cargo_trombadinha"] if config else None
+        valentao_id = config["cargo_valentao"] if config else None
+        delinquente_id = config["cargo_delinquente"] if config else None
 
-        if not recrutados_id or not aprendiz_id:
+        if not trombadinha_id or not valentao_id:
             await interaction.followup.send(
                 embed=discord.Embed(
                     description="painel de divisões não configurado. peça a um administrador para usar `/setup-divisoes`.",
@@ -829,50 +829,50 @@ class DivisionTicketOpenView(_SafeTicketView):
 
         user_role_ids = {role.id for role in user.roles}
 
-        if division_key == "aprendiz":
-            division_label = "aprendiz"
-            if samurai_id and samurai_id in user_role_ids:
+        if division_key == "valentao":
+            division_label = "valentão"
+            if delinquente_id and delinquente_id in user_role_ids:
                 await interaction.followup.send(
                     embed=discord.Embed(
-                        description=f"você já possui o cargo <@&{samurai_id}> e não precisa fazer o teste de **aprendiz**.",
+                        description=f"você já possui o cargo <@&{delinquente_id}> e não precisa fazer o teste de **valentão**.",
                         color=DEFAULT_COLOR,
                     ),
                     ephemeral=True,
                 )
                 return
-            if aprendiz_id in user_role_ids:
+            if valentao_id in user_role_ids:
                 await interaction.followup.send(
                     embed=discord.Embed(
-                        description=f"você já possui o cargo <@&{aprendiz_id}>. use o botão **teste · samurai** para avançar.",
+                        description=f"você já possui o cargo <@&{valentao_id}>. use o botão **teste · delinquente** para avançar.",
                         color=DEFAULT_COLOR,
                     ),
                     ephemeral=True,
                 )
                 return
-            if recrutados_id not in user_role_ids:
+            if trombadinha_id not in user_role_ids:
                 await interaction.followup.send(
                     embed=discord.Embed(
-                        description=f"você precisa do cargo <@&{recrutados_id}> para fazer o teste de **aprendiz**.",
+                        description=f"você precisa do cargo <@&{trombadinha_id}> para fazer o teste de **valentão**.",
                         color=DEFAULT_COLOR,
                     ),
                     ephemeral=True,
                 )
                 return
         else:
-            division_label = "samurai"
-            if samurai_id and samurai_id in user_role_ids:
+            division_label = "delinquente"
+            if delinquente_id and delinquente_id in user_role_ids:
                 await interaction.followup.send(
                     embed=discord.Embed(
-                        description=f"você já possui o cargo <@&{samurai_id}>.",
+                        description=f"você já possui o cargo <@&{delinquente_id}>.",
                         color=DEFAULT_COLOR,
                     ),
                     ephemeral=True,
                 )
                 return
-            if aprendiz_id not in user_role_ids:
+            if valentao_id not in user_role_ids:
                 await interaction.followup.send(
                     embed=discord.Embed(
-                        description=f"você precisa do cargo <@&{aprendiz_id}> para fazer o teste de **samurai**.",
+                        description=f"você precisa do cargo <@&{valentao_id}> para fazer o teste de **delinquente**.",
                         color=DEFAULT_COLOR,
                     ),
                     ephemeral=True,
@@ -1105,18 +1105,18 @@ class Tickets(commands.Cog):
         description="configura os cargos e envia o painel de testes de divisão no canal atual.",
     )
     @app_commands.describe(
-        cargo_recrutados="cargo Recrutados — requisito para o teste de Aprendiz (pode colar o ID)",
-        cargo_aprendiz="cargo Aprendiz — ganho ao passar em Aprendiz e requisito para Samurai (pode colar o ID)",
-        cargo_samurai="cargo Samurai — ganho ao passar no teste de Samurai (pode colar o ID)",
+        cargo_trombadinha="cargo Trombadinha — requisito para o teste de Valentão (pode colar o ID)",
+        cargo_valentao="cargo Valentão — ganho ao passar em Valentão e requisito para Delinquente (pode colar o ID)",
+        cargo_delinquente="cargo Delinquente — ganho ao passar no teste de Delinquente (pode colar o ID)",
     )
     @app_commands.default_permissions(administrator=True)
     @app_commands.guild_only()
     async def setup_divisoes(
         self,
         interaction: discord.Interaction,
-        cargo_recrutados: discord.Role,
-        cargo_aprendiz: discord.Role,
-        cargo_samurai: discord.Role,
+        cargo_trombadinha: discord.Role,
+        cargo_valentao: discord.Role,
+        cargo_delinquente: discord.Role,
     ) -> None:
         assert interaction.guild is not None
         if not isinstance(interaction.channel, discord.abc.Messageable):
@@ -1129,7 +1129,7 @@ class Tickets(commands.Cog):
             )
             return
 
-        roles_to_check = [cargo_recrutados, cargo_aprendiz, cargo_samurai]
+        roles_to_check = [cargo_trombadinha, cargo_valentao, cargo_delinquente]
 
         if any(role.is_default() for role in roles_to_check):
             await interaction.response.send_message(
@@ -1154,9 +1154,9 @@ class Tickets(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
         await self.bot.db.set_division_roles(
             interaction.guild.id,
-            cargo_recrutados=cargo_recrutados.id,
-            cargo_aprendiz=cargo_aprendiz.id,
-            cargo_samurai=cargo_samurai.id,
+            cargo_trombadinha=cargo_trombadinha.id,
+            cargo_valentao=cargo_valentao.id,
+            cargo_delinquente=cargo_delinquente.id,
         )
 
         guild_name = interaction.guild.name.lower()
@@ -1169,8 +1169,8 @@ class Tickets(commands.Cog):
                         "pronto para subir de patente?\n"
                         "escolha abaixo a divisão desejada para abrir um canal privado e realizar seu teste com a equipe."
                     ),
-                    f"**aprendiz** ({cargo_aprendiz.mention})\nrequisito · possuir o cargo {cargo_recrutados.mention}",
-                    f"**samurai** ({cargo_samurai.mention})\nrequisito · possuir o cargo {cargo_aprendiz.mention}",
+                    f"**valentão** ({cargo_valentao.mention})\nrequisito · possuir o cargo {cargo_trombadinha.mention}",
+                    f"**delinquente** ({cargo_delinquente.mention})\nrequisito · possuir o cargo {cargo_valentao.mention}",
                 ]
             ),
             color=DEFAULT_COLOR,
@@ -1194,9 +1194,9 @@ class Tickets(commands.Cog):
 
         summary_lines = [
             "painel de divisões enviado neste canal.",
-            f"recrutados · {cargo_recrutados.mention}",
-            f"aprendiz · {cargo_aprendiz.mention}",
-            f"samurai · {cargo_samurai.mention}",
+            f"trombadinha · {cargo_trombadinha.mention}",
+            f"valentão · {cargo_valentao.mention}",
+            f"delinquente · {cargo_delinquente.mention}",
         ]
 
         await interaction.followup.send(
