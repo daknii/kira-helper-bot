@@ -120,6 +120,18 @@ class SharedPostgres:
                     ON warns (guild_id, user_id, id)
                 """
             )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS locked_channels (
+                    channel_id BIGINT PRIMARY KEY,
+                    guild_id BIGINT NOT NULL,
+                    locked_by BIGINT NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    overwrites_json TEXT NOT NULL,
+                    locked_at TEXT NOT NULL
+                )
+                """
+            )
             col_rows = await conn.fetch(
                 """
                 SELECT column_name
@@ -954,3 +966,79 @@ class SharedPostgres:
             self.invalidate_guild_config_cache()
 
         return len(profiles), len(xp_rows), len(badges), len(guild_configs), len(warns)
+
+    async def get_channel_lock(self, channel_id: int) -> dict[str, object] | None:
+        """Retorna o snapshot de bloqueio ativo de um canal, ou None se não estiver trancado."""
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT channel_id, guild_id, locked_by, reason, overwrites_json, locked_at
+                FROM locked_channels
+                WHERE channel_id = $1
+                """,
+                int(channel_id),
+            )
+        if row is None:
+            return None
+        try:
+            overwrites = json.loads(row["overwrites_json"])
+        except (TypeError, json.JSONDecodeError):
+            overwrites = []
+        if not isinstance(overwrites, list):
+            overwrites = []
+        return {
+            "channel_id": int(row["channel_id"]),
+            "guild_id": int(row["guild_id"]),
+            "locked_by": int(row["locked_by"]),
+            "reason": str(row["reason"] or ""),
+            "overwrites": overwrites,
+            "locked_at": row["locked_at"],
+        }
+
+    async def save_channel_lock(
+        self,
+        channel_id: int,
+        guild_id: int,
+        locked_by: int,
+        reason: str,
+        overwrites: list[dict[str, object]],
+    ) -> None:
+        """Salva ou atualiza o snapshot de permissões de um canal trancado."""
+        pool = self._require_pool()
+        payload = json.dumps(overwrites, ensure_ascii=False)
+        now_iso = _utc_now_iso()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO locked_channels (
+                    channel_id, guild_id, locked_by, reason, overwrites_json, locked_at
+                )
+                VALUES ($1, $2, $3, $4, $5, $6)
+                ON CONFLICT (channel_id) DO UPDATE SET
+                    guild_id = EXCLUDED.guild_id,
+                    locked_by = EXCLUDED.locked_by,
+                    reason = EXCLUDED.reason,
+                    overwrites_json = EXCLUDED.overwrites_json,
+                    locked_at = EXCLUDED.locked_at
+                """,
+                int(channel_id),
+                int(guild_id),
+                int(locked_by),
+                str(reason or ""),
+                payload,
+                now_iso,
+            )
+
+    async def delete_channel_lock(self, channel_id: int) -> bool:
+        """Remove o registro de bloqueio de um canal."""
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            status = await conn.execute(
+                "DELETE FROM locked_channels WHERE channel_id = $1",
+                int(channel_id),
+            )
+        try:
+            return int(str(status).split()[-1]) > 0
+        except (IndexError, ValueError):
+            return False

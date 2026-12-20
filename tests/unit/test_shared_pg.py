@@ -284,5 +284,43 @@ class TestSharedPostgresBridge(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(combined, ["fundador", "rotina diária", "laço eterno"])
 
+    async def test_shared_pg_channel_lock_crud(self) -> None:
+        pg = SharedPostgres("postgresql://fake/db")
+        conn = MagicMock()
+        conn.execute = AsyncMock(side_effect=["INSERT 0 1", "DELETE 1", "DELETE 0"])
+        conn.fetchrow = AsyncMock(
+            return_value={
+                "channel_id": 500,
+                "guild_id": 1,
+                "locked_by": 10,
+                "reason": "raid",
+                "overwrites_json": '[{"target_type": "role", "target_id": 20, "existed": true, "perms": {"send_messages": true}}]',
+                "locked_at": "2026-12-20T20:00:00Z",
+            }
+        )
+        acq_ctx = MagicMock()
+        acq_ctx.__aenter__ = AsyncMock(return_value=conn)
+        acq_ctx.__aexit__ = AsyncMock(return_value=None)
+        pool = MagicMock()
+        pool.acquire.return_value = acq_ctx
+        pg._pool = pool
+
+        await pg.save_channel_lock(
+            500,
+            1,
+            10,
+            "raid",
+            [{"target_type": "role", "target_id": 20, "existed": True, "perms": {"send_messages": True}}],
+        )
+        rec = await pg.get_channel_lock(500)
+        assert rec is not None
+        self.assertEqual(rec["channel_id"], 500)
+        self.assertEqual(rec["reason"], "raid")
+        self.assertEqual(len(rec["overwrites"]), 1)
+
+        self.assertTrue(await pg.delete_channel_lock(500))
+        self.assertFalse(await pg.delete_channel_lock(500))
+
+
 
 

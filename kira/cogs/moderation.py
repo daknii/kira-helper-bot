@@ -946,7 +946,8 @@ class Moderation(commands.Cog):
             else:
                 if bot_member is not None and target.id == bot_member.id:
                     continue
-                if getattr(target.guild_permissions, "administrator", False):
+                target_perms = getattr(target, "guild_permissions", None)
+                if target_perms is not None and getattr(target_perms, "administrator", False):
                     continue
                 if any(r.id in staff_role_ids for r in getattr(target, "roles", [])):
                     continue
