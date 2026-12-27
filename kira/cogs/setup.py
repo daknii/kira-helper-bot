@@ -653,7 +653,7 @@ class Setup(commands.Cog):
                 embed=discord.Embed(
                     description=(
                         "o backup local de sqlite não está disponível em modo postgresql. "
-                        "utilize os backups nativos do provedor (neon / supabase)."
+                        "o backup diario do postgres-dani fica em /discord/bots/dani-dados/dumps."
                     ),
                     color=DEFAULT_COLOR,
                 ),
